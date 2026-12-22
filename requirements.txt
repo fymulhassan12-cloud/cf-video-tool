@@ -1,0 +1,4 @@
+aiohttp
+gTTS
+imageio-ffmpeg
+Pillow
