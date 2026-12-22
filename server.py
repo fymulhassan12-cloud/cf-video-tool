@@ -13,7 +13,7 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "font.ttf")
 
 STYLES = {
-    "mathstick": "cute white stick figure with red scarf, simple 2D cartoon animation style, colorful classroom background, clean lines, ",
+    "mathstick": "flat 2D cartoon, same cute white round-head stick figure character with red scarf around neck, simple clean lines, green blackboard classroom background, centered character, no text, no numbers, no letters, ",
     "cartoon": "colorful 2D cartoon explainer animation style, flat design, bright colors, ",
     "realistic": "photorealistic, cinematic lighting, high detail, ",
     "anime": "anime style illustration, vibrant colors, ",
@@ -220,7 +220,7 @@ async def build_video(request):
                 # zoom-in effect
                 frames = int(dur * 12)
                 vf = (f"scale={width}:{height},"
-                      f"zoompan=z='min(zoom+0.0024,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=12")
+                      f"zoompan=z='min(zoom+0.001,1.05)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=12")
                 cmd = [FFMPEG, "-y", "-loop", "1", "-i", frame_path]
                 if audio_path:
                     cmd += ["-i", audio_path]
