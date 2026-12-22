@@ -13,7 +13,7 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "font.ttf")
 
 STYLES = {
-    "mathstick": "flat 2D cartoon, same cute white round-head stick figure character with red scarf around neck, simple clean lines, green blackboard classroom background, centered character, no text, no numbers, no letters, ",
+    "mathstick": "flat 2D cartoon, same cute white round-head stick figure character with red scarf around neck, simple clean lines, green blackboard classroom background, single character only, full body visible, centered, lots of empty space around, no text, no numbers, no letters, ",
     "cartoon": "colorful 2D cartoon explainer animation style, flat design, bright colors, ",
     "realistic": "photorealistic, cinematic lighting, high detail, ",
     "anime": "anime style illustration, vibrant colors, ",
@@ -141,27 +141,71 @@ def scene_frame(img_bytes, subtitle, width, height, idx):
         img = Image.open(BytesIO(img_bytes)).convert("RGB")
     else:
         img = placeholder_image(width, height, idx)
-    # cover-crop to target
-    scale = max(width / img.width, height / img.height)
-    img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1))
-    x = (img.width - width) // 2; y = (img.height - height) // 2
-    img = img.crop((x, y, x + width, y + height))
-    draw = ImageDraw.Draw(img, "RGBA")
-    font_size = max(26, width // 22)
+    # gradient background
+    palettes = [((10, 60, 50), (6, 24, 38)), ((27, 42, 90), (10, 16, 40)),
+                ((70, 20, 90), (24, 8, 44)), ((110, 30, 40), (40, 10, 26)),
+                ((120, 70, 10), (44, 26, 6))]
+    top, bottom = palettes[idx % len(palettes)]
+    frame = Image.new("RGB", (width, height))
+    d0 = ImageDraw.Draw(frame)
+    for yy in range(height):
+        t = yy / max(1, height - 1)
+        d0.line([(0, yy), (width, yy)],
+                fill=tuple(int(top[c] + (bottom[c] - top[c]) * t) for c in range(3)))
+    # image card with rounded corners
+    margin = int(width * 0.06)
+    card_w = width - margin * 2
+    card_h = int(card_w * img.height / img.width)
+    max_card_h = int(height * 0.52)
+    if card_h > max_card_h:
+        card_h = max_card_h
+        card_w = int(card_h * img.width / img.height)
+    card = img.resize((card_w, card_h))
+    mask = Image.new("L", (card_w, card_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, card_w, card_h], radius=36, fill=255)
+    card_x = (width - card_w) // 2
+    card_y = int(height * 0.20)
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        [card_x, card_y + 14, card_x + card_w, card_y + card_h + 14], radius=36, fill=(0, 0, 0, 120))
+    frame = Image.alpha_composite(frame.convert("RGBA"), shadow.filter(ImageFilter.GaussianBlur(18))).convert("RGB")
+    frame.paste(card, (card_x, card_y), mask)
+    draw = ImageDraw.Draw(frame, "RGBA")
+    # scene number badge
+    badge_r = int(width * 0.045)
+    bx, by = margin, int(height * 0.045)
+    draw.ellipse([bx, by, bx + badge_r * 2, by + badge_r * 2], fill=(14, 122, 107, 255))
     try:
-        font = ImageFont.truetype(FONT_PATH, font_size)
+        badge_font = ImageFont.truetype(FONT_PATH, int(badge_r * 1.1))
     except Exception:
-        font = ImageFont.load_default()
-    lines = wrap_bn(subtitle, font, width - 90, draw)
-    line_h = font_size + 12
-    bar_h = line_h * len(lines) + 36
-    draw.rectangle([0, height - bar_h, width, height], fill=(0, 0, 0, 170))
-    ty = height - bar_h + 18
+        badge_font = ImageFont.load_default()
+    num = str(idx + 1)
+    tw = draw.textlength(num, font=badge_font)
+    draw.text((bx + badge_r - tw / 2, by + badge_r * 0.32), num, font=badge_font, fill=(255, 255, 255))
+    # big title text under card
+    title_size = max(34, width // 15)
+    try:
+        title_font = ImageFont.truetype(FONT_PATH, title_size)
+    except Exception:
+        title_font = ImageFont.load_default()
+    lines = wrap_bn(subtitle, title_font, width - 80, draw)
+    line_h = title_size + 16
+    ty = card_y + card_h + int(height * 0.045)
     for line in lines:
-        tw = draw.textlength(line, font=font)
-        draw.text(((width - tw) / 2, ty), line, font=font, fill=(255, 255, 255))
+        tw = draw.textlength(line, font=title_font)
+        draw.text(((width - tw) / 2 + 2, ty + 2), line, font=title_font, fill=(0, 0, 0, 160))
+        draw.text(((width - tw) / 2, ty), line, font=title_font, fill=(255, 255, 255))
         ty += line_h
-    return img
+    # brand line at bottom
+    try:
+        brand_font = ImageFont.truetype(FONT_PATH, max(22, width // 28))
+    except Exception:
+        brand_font = ImageFont.load_default()
+    brand = "ম্যাথস্টিক বিডি"
+    tw = draw.textlength(brand, font=brand_font)
+    draw.text(((width - tw) / 2, height - int(height * 0.055)), brand,
+              font=brand_font, fill=(94, 234, 212))
+    return frame
 
 
 def audio_duration(path):
@@ -219,15 +263,28 @@ async def build_video(request):
                 seg_path = os.path.join(tmp, f"seg{i}.mp4")
                 # zoom-in effect
                 frames = int(dur * 12)
-                vf = (f"scale={width}:{height},"
-                      f"zoompan=z='min(zoom+0.001,1.05)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=12")
+                moves = [
+                    "zoompan=z='min(zoom+0.0022,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+                    f"zoompan=z='1.14':x='(iw-iw/zoom)*on/{max(1,frames)}':y='ih/2-(ih/zoom/2)'",
+                    "zoompan=z='max(1.14-0.0022*on,1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+                    f"zoompan=z='1.14':x='(iw-iw/zoom)*(1-on/{max(1,frames)})':y='ih/2-(ih/zoom/2)'",
+                ]
+                vf = f"scale={width}:{height},{moves[i % 4]}:d={frames}:s={width}x{height}:fps=12"
+                vf = vf + (f",fade=t=in:st=0:d=0.35,fade=t=out:st={max(0.1, dur - 0.35):.2f}:d=0.35"
+                           f",drawbox=x=0:y={height - 8}:w='iw*t/{dur:.2f}':h=8:color=0x5eead4@0.9:t=fill")
                 cmd = [FFMPEG, "-y", "-loop", "1", "-i", frame_path]
                 if audio_path:
                     cmd += ["-i", audio_path]
                 else:
                     cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
-                cmd += ["-vf", vf, "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p",
-                        "-c:a", "aac", "-shortest", seg_path]
+                cmd += ["-f", "lavfi", "-i", "sine=frequency=262:sample_rate=44100",
+                        "-f", "lavfi", "-i", "sine=frequency=392:sample_rate=44100",
+                        "-filter_complex",
+                        f"[0:v]{vf}[v];[2:a][3:a]amix=inputs=2:duration=first,volume=0.035[mus];"
+                        f"[1:a][mus]amix=inputs=2:duration=first:dropout_transition=0[a]",
+                        "-map", "[v]", "-map", "[a]",
+                        "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", seg_path]
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode != 0:
                     raise RuntimeError("ভিডিও বানাতে সমস্যা: " + r.stderr[-300:])
