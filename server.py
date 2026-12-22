@@ -1,4 +1,4 @@
-import os, base64, json, subprocess, tempfile, textwrap, re
+import os, base64, json, subprocess, tempfile, textwrap, re, asyncio, uuid
 from aiohttp import web, ClientSession, ClientTimeout
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import imageio_ffmpeg
@@ -70,7 +70,19 @@ async function gen(){
    body:JSON.stringify({script,style:document.getElementById('style').value,width:w,height:h,
    password:document.getElementById('pw').value})});
   if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||('সমস্যা হয়েছে, কোড '+r.status))}
-  const blob=await r.blob();const url=URL.createObjectURL(blob);
+  const {job}=await r.json();
+  let blob=null;
+  for(let i=0;i<120;i++){
+   await new Promise(res=>setTimeout(res,5000));
+   const jr=await fetch('/job/'+job).catch(()=>null);
+   if(!jr||!jr.ok) continue;
+   const jd=await jr.json();
+   if(jd.status==='error') throw new Error(jd.error||'সমস্যা হয়েছে');
+   if(jd.status==='done'){const dr=await fetch('/download/'+job);blob=await dr.blob();break}
+   msg.textContent='বানাচ্ছি... '+(jd.progress||'')+' ⏳ পেজ বন্ধ করো না';
+  }
+  if(!blob) throw new Error('সময় বেশি লাগছে, আবার চেষ্টা করো');
+  const url=URL.createObjectURL(blob);
   const v=document.getElementById('out');v.src=url;v.style.display='block';
   const dl=document.getElementById('dl');dl.href=url;dl.style.display='block';
   msg.textContent='হয়ে গেছে ✅';
@@ -160,7 +172,10 @@ def audio_duration(path):
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
 
 
-async def make_video(request):
+JOBS = {}
+
+
+async def build_video(request):
     try:
         data = await request.json()
     except Exception:
@@ -227,17 +242,54 @@ async def make_video(request):
         if r.returncode != 0:
             raise RuntimeError("ভিডিও জোড়া দিতে সমস্যা")
         with open(out_path, "rb") as f:
-            video_bytes = f.read()
-        return web.Response(body=video_bytes, content_type="video/mp4",
-                            headers={"Content-Disposition": "attachment; filename=my-video.mp4"})
+            return f.read()
     except Exception as e:
-        return web.json_response({"error": str(e)[:300]}, status=502)
+        raise RuntimeError(str(e)[:300])
+
+
+async def make_video(request):
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"status": "working", "progress": "শুরু হচ্ছে"}
+    # read body once, then run in background with a fake request-like holder
+    body = await request.read()
+    class FakeReq:
+        async def json(self):
+            return json.loads(body)
+    async def runner():
+        try:
+            data = await build_video(FakeReq())
+            if isinstance(data, web.Response) and data.status != 200:
+                JOBS[job_id] = {"status": "error", "error": json.loads(data.text).get("error", "সমস্যা হয়েছে")}
+            else:
+                JOBS[job_id] = {"status": "done", "data": data}
+        except Exception as e:
+            JOBS[job_id] = {"status": "error", "error": str(e)[:300]}
+    asyncio.create_task(runner())
+    return web.json_response({"job": job_id})
+
+
+async def job_status(request):
+    job = JOBS.get(request.match_info["job_id"])
+    if not job:
+        return web.json_response({"error": "পাওয়া যায়নি"}, status=404)
+    return web.json_response({"status": job["status"], "progress": job.get("progress", ""),
+                              "error": job.get("error", "")})
+
+
+async def job_download(request):
+    job = JOBS.get(request.match_info["job_id"])
+    if not job or job["status"] != "done":
+        return web.json_response({"error": "এখনো তৈরি হয়নি"}, status=404)
+    return web.Response(body=job["data"], content_type="video/mp4",
+                        headers={"Content-Disposition": "attachment; filename=my-video.mp4"})
 
 
 app = web.Application(client_max_size=20 * 1024 * 1024)
 app.router.add_get("/", index)
 app.router.add_get("/health", health)
 app.router.add_post("/make-video", make_video)
+app.router.add_get("/job/{job_id}", job_status)
+app.router.add_get("/download/{job_id}", job_download)
 
 if __name__ == "__main__":
     web.run_app(app, port=PORT)
