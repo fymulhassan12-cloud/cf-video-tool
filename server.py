@@ -69,7 +69,7 @@ async function gen(){
   const r=await fetch('/make-video',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({script,style:document.getElementById('style').value,width:w,height:h,
    password:document.getElementById('pw').value})});
-  if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||'সমস্যা হয়েছে')}
+  if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||('সমস্যা হয়েছে, কোড '+r.status))}
   const blob=await r.blob();const url=URL.createObjectURL(blob);
   const v=document.getElementById('out');v.src=url;v.style.display='block';
   const dl=document.getElementById('dl');dl.href=url;dl.style.display='block';
@@ -203,15 +203,15 @@ async def make_video(request):
                     dur = max(2.5, len(bn) / 12)
                 seg_path = os.path.join(tmp, f"seg{i}.mp4")
                 # zoom-in effect
-                frames = int(dur * 24)
-                vf = (f"scale={width*2}:{height*2},"
-                      f"zoompan=z='min(zoom+0.0012,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=24")
+                frames = int(dur * 12)
+                vf = (f"scale={width}:{height},"
+                      f"zoompan=z='min(zoom+0.0024,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps=12")
                 cmd = [FFMPEG, "-y", "-loop", "1", "-i", frame_path]
                 if audio_path:
                     cmd += ["-i", audio_path]
                 else:
                     cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
-                cmd += ["-vf", vf, "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                cmd += ["-vf", vf, "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-shortest", seg_path]
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode != 0:
