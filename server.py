@@ -90,7 +90,7 @@ async def health(request):
 
 async def cf_image(session, prompt, width, height):
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/run/{MODEL}"
-    payload = {"prompt": prompt[:900], "width": min(width, 1024), "height": min(height, 1024), "steps": 4}
+    payload = {"prompt": prompt[:900]}
     headers = {"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"}
     async with session.post(url, json=payload, headers=headers) as r:
         body = await r.read()
